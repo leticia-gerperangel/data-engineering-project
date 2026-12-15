@@ -9,27 +9,39 @@ End-to-end NYC Taxi data pipeline from monthly CSV ingestion to an analytics das
 
 ```mermaid
 flowchart TB
-    src["NYC TLC TRIP DATA<br/>Yellow & Green taxi<br/>2019–2020"]
+    src["NYC TLC TRIP DATA<br/>Yellow & Green taxi<br/>2019–2020 (CSV)"]
 
-    local["LOCAL INGESTION<br/>Python (uv) or Kestra flow 04<br/>PostgreSQL (Docker)"]
-    kestra["CLOUD INGESTION (Kestra)<br/>Flow 08<br/>One taxi type, year and month per run"]
-    lake["DATA LAKE (GCS)<br/>Monthly CSV files"]
-    spark["BATCH PROCESSING<br/>Apache Spark (WSL)<br/>PySpark + Spark SQL<br/>Local output, 2020 only"]
+    subgraph docker["DOCKER (local)"]
+        kestra["KESTRA<br/>Workflow orchestrator<br/>Flow 08: download and upload"]
+        pg["POSTGRESQL<br/>Local database"]
+    end
 
-    dw["BIGQUERY EXTERNAL TABLES<br/>external_yellow_tripdata<br/>external_green_tripdata<br/>Created by 01-external-tables.sql"]
-    dbt["ANALYTICS LAYER (dbt)<br/>staging → intermediate → marts<br/>Star schema: fact_trips + 4 dimensions<br/>mart_month_revenue · mart_zones_stats"]
-    dash["DASHBOARD (Looker Studio)<br/>Trips overview · Zones analysis"]
+    ingest["PYTHON SCRIPT<br/>ingest_data.py"]
 
-    src -.-> local
+    subgraph gcp["GOOGLE CLOUD PLATFORM"]
+        gcs["CLOUD STORAGE (GCS)<br/>Monthly CSV files"]
+        bq["BIGQUERY<br/>External tables + modeled tables"]
+    end
+
+    dbt["DBT<br/>Star schema: fact_trips + 4 dimensions<br/>mart_month_revenue · mart_zones_stats"]
+    dash["LOOKER STUDIO<br/>Trips overview · Zones analysis"]
+    spark["APACHE SPARK (WSL)<br/>PySpark + Spark SQL<br/>Local output, 2020 only"]
+
+    src -->|download| kestra
+    kestra -->|CSV upload| gcs
+    gcs -->|"external tables<br/>(01-external-tables.sql)"| bq
+    bq <-->|"reads raw tables,<br/>writes the model"| dbt
+    bq -->|marts| dash
+
+    src -.-> ingest -.-> pg
+    kestra -.->|flow 04| pg
     src -.-> spark
-    src --> kestra -->|CSV upload| lake
-    lake -->|external table SQL| dw --> dbt --> dash
 
     classDef secondary stroke-dasharray:6 4
-    class local,spark secondary
+    class pg,ingest,spark secondary
 ```
 
-The dashed branches do not feed the dashboard.
+The dashed elements do not feed the dashboard.
 
 ## Tech Stack
  
@@ -57,7 +69,7 @@ Set GCP values in the Kestra KV store and add the `GCP_SERVICE_ACCOUNT` secret. 
 
 ## Start the infrastructure
 
-```bash
+```bash 
 cd containers
 docker compose up -d
 ```
